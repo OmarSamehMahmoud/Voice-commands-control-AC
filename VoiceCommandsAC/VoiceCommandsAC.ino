@@ -13,7 +13,7 @@
 #else
 #define WIFI_SSID "YOUR_WIFI_SSID"
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
-#define OPENAI_API_KEY "YOUR_OPENAI_API_KEY"
+#define GEMINI_API_KEY "YOUR_GEMINI_API_KEY"
 #endif
 
 // ESP32-S3-EYE Main Board V2.2: onboard MSM261S4030H0R digital microphone.
@@ -125,58 +125,172 @@ static bool connectWiFi() {
   return true;
 }
 
+static bool geminiPost(const String &url, const String &apiKey,
+                       const String &contentType, const uint8_t *payload,
+                       size_t payloadLength, const char *const *responseHeaders,
+                       size_t responseHeaderCount, String &response,
+                       String *capturedHeader = nullptr) {
+  WiFiClientSecure client;
+  client.setInsecure(); // Prototype only; replace with CA validation for production.
+  HTTPClient http;
+  http.setTimeout(45000);
+  if (responseHeaders && responseHeaderCount) {
+    http.collectHeaders(responseHeaders, responseHeaderCount);
+  }
+  if (!http.begin(client, url)) {
+    Serial.println("[Gemini] HTTPS begin failed.");
+    return false;
+  }
+  http.addHeader("x-goog-api-key", apiKey);
+  if (contentType.length()) http.addHeader("Content-Type", contentType);
+  int status = http.POST((uint8_t *)payload, payloadLength);
+  response = http.getString();
+  if (capturedHeader) *capturedHeader = http.header("x-goog-upload-url");
+  http.end();
+  if (status < 200 || status >= 300) {
+    Serial.printf("[Gemini] HTTP %d: %s\n", status, response.c_str());
+    return false;
+  }
+  return true;
+}
+
 static String transcribeAudio() {
-  String key = OPENAI_API_KEY;
-  if (key.length() < 20 || key.startsWith("YOUR_")) { Serial.println("[STT] Configure OPENAI_API_KEY in secrets.h"); return ""; }
+  String key = GEMINI_API_KEY;
+  if (key.length() < 20 || key.startsWith("YOUR_")) {
+    Serial.println("[Gemini] Configure GEMINI_API_KEY in secrets.h");
+    return "";
+  }
   if (!connectWiFi()) return "";
 
-  const char *boundary = "----S3EyeVoiceBoundary7MA4YWxk";
-  String head;
-  head.reserve(512);
-  head += "--"; head += boundary; head += "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngpt-transcribe\r\n";
-  head += "--"; head += boundary; head += "\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n";
-  head += "Egyptian Arabic appliance commands. Devices: التكييف، البلازما. Actions: افتح، شغل، اقفل، اطفي. Temperature 20 to 28 degrees. Transcribe faithfully.\r\n";
-  head += "--"; head += boundary; head += "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n";
-  head += "--"; head += boundary; head += "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"command.wav\"\r\nContent-Type: audio/wav\r\n\r\n";
-  String tail = "\r\n--" + String(boundary) + "--\r\n";
-  size_t total = head.length() + 44 + PCM_BYTES + tail.length();
-  uint8_t *body = (uint8_t *)heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!body) body = (uint8_t *)malloc(total);
-  if (!body) { Serial.println("[STT] Multipart allocation failed."); return ""; }
-
-  size_t p = 0;
-  memcpy(body + p, head.c_str(), head.length()); p += head.length();
-  makeWavHeader(body + p); p += 44;
-  memcpy(body + p, pcmBuffer, PCM_BYTES); p += PCM_BYTES;
-  memcpy(body + p, tail.c_str(), tail.length());
-
-  WiFiClientSecure client;
-  client.setInsecure(); // Prototype only; install CA validation for production.
-  HTTPClient http;
-  http.setTimeout(30000);
-  if (!http.begin(client, "https://api.openai.com/v1/audio/transcriptions")) {
-    free(body); Serial.println("[STT] HTTPS begin failed."); return "";
+  // Build a standard 16 kHz / mono / signed 16-bit PCM WAV file.
+  const size_t wavSize = 44 + PCM_BYTES;
+  uint8_t *wav = (uint8_t *)heap_caps_malloc(wavSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!wav) wav = (uint8_t *)malloc(wavSize);
+  if (!wav) {
+    Serial.println("[Gemini] WAV allocation failed.");
+    return "";
   }
-  http.addHeader("Authorization", "Bearer " + key);
-  http.addHeader("Content-Type", String("multipart/form-data; boundary=") + boundary);
-  Serial.printf("[STT] Uploading %.1f KB...\n", total / 1024.0);
-  int status = http.POST(body, total);
-  String response = http.getString();
-  http.end(); free(body);
-  if (status < 200 || status >= 300) {
-    Serial.printf("[STT] HTTP %d: %s\n", status, response.c_str()); return "";
+  makeWavHeader(wav);
+  memcpy(wav + 44, pcmBuffer, PCM_BYTES);
+
+  // Step 1: start a resumable Files API upload and obtain its upload URL.
+  const String uploadStartUrl = "https://generativelanguage.googleapis.com/upload/v1beta/files";
+  const String metadata = "{\"file\":{\"display_name\":\"esp32_eye_voice_command.wav\"}}";
+  const char *uploadUrlHeader[] = {"x-goog-upload-url"};
+  String startResponse, uploadUrl;
+  if (!geminiPost(uploadStartUrl, key, "application/json",
+                  (const uint8_t *)metadata.c_str(), metadata.length(),
+                  uploadUrlHeader, 1, startResponse, &uploadUrl)) {
+    free(wav);
+    return "";
   }
-  JsonDocument doc;
-  DeserializationError e = deserializeJson(doc, response);
-  if (e) { Serial.printf("[STT] JSON error: %s\n", e.c_str()); return ""; }
-  String text = doc["text"] | "";
-  text.trim();
-  Serial.print("[STT] Transcript: "); Serial.println(text);
-  return text;
+  if (uploadUrl.isEmpty()) {
+    Serial.println("[Gemini] Files API did not return x-goog-upload-url.");
+    free(wav);
+    return "";
+  }
+
+  // Step 2: upload and finalize the WAV bytes.
+  WiFiClientSecure uploadClient;
+  uploadClient.setInsecure(); // Prototype only; replace with CA validation for production.
+  HTTPClient uploadHttp;
+  uploadHttp.setTimeout(45000);
+  if (!uploadHttp.begin(uploadClient, uploadUrl)) {
+    Serial.println("[Gemini] Could not open resumable upload URL.");
+    free(wav);
+    return "";
+  }
+  uploadHttp.addHeader("Content-Type", "audio/wav");
+  uploadHttp.addHeader("X-Goog-Upload-Offset", "0");
+  uploadHttp.addHeader("X-Goog-Upload-Command", "upload, finalize");
+  String fileResponse;
+  int uploadStatus = uploadHttp.POST(wav, wavSize);
+  fileResponse = uploadHttp.getString();
+  uploadHttp.end();
+  free(wav);
+  if (uploadStatus < 200 || uploadStatus >= 300) {
+    Serial.printf("[Gemini] File upload HTTP %d: %s\n", uploadStatus, fileResponse.c_str());
+    return "";
+  }
+
+  JsonDocument fileDoc;
+  DeserializationError fileErr = deserializeJson(fileDoc, fileResponse);
+  if (fileErr) {
+    Serial.printf("[Gemini] File JSON error: %s\n", fileErr.c_str());
+    return "";
+  }
+  String fileUri = fileDoc["file"]["uri"] | "";
+  if (fileUri.isEmpty()) {
+    Serial.println("[Gemini] Upload response did not contain file.uri.");
+    return "";
+  }
+
+  // Step 3: ask the dedicated Gemini Transcribe model for Egyptian Arabic.
+  JsonDocument requestDoc;
+  requestDoc["model"] = "gemini-transcribe-1";
+  JsonArray input = requestDoc["input"].to<JsonArray>();
+  JsonObject audio = input.add<JsonObject>();
+  audio["type"] = "audio";
+  audio["uri"] = fileUri;
+  audio["mime_type"] = "audio/wav";
+
+  JsonObject transcriptionConfig =
+      requestDoc["generation_config"]["transcription_config"].to<JsonObject>();
+  JsonArray languageCodes = transcriptionConfig["language_codes"].to<JsonArray>();
+  languageCodes.add("ar-EG");
+  JsonArray vocabulary = transcriptionConfig["custom_vocabulary"].to<JsonArray>();
+  vocabulary.add("التكييف");
+  vocabulary.add("المكيف");
+  vocabulary.add("البلازما");
+  vocabulary.add("افتح التكييف");
+  vocabulary.add("اقفل التكييف");
+  vocabulary.add("افتح البلازما");
+  vocabulary.add("اقفل البلازما");
+  vocabulary.add("درجة الحرارة");
+  JsonObject mode = transcriptionConfig["mode"].to<JsonObject>();
+  mode["type"] = "verbatim";
+
+  String requestBody;
+  serializeJson(requestDoc, requestBody);
+  String response;
+  const String interactionsUrl = "https://generativelanguage.googleapis.com/v1beta/interactions";
+  if (!geminiPost(interactionsUrl, key, "application/json",
+                  (const uint8_t *)requestBody.c_str(), requestBody.length(),
+                  nullptr, 0, response)) {
+    return "";
+  }
+
+  JsonDocument responseDoc;
+  DeserializationError responseErr = deserializeJson(responseDoc, response);
+  if (responseErr) {
+    Serial.printf("[Gemini] Response JSON error: %s\n", responseErr.c_str());
+    return "";
+  }
+
+  String transcript = responseDoc["output_text"] | "";
+  if (transcript.isEmpty()) {
+    JsonArray steps = responseDoc["steps"].as<JsonArray>();
+    for (JsonVariant step : steps) {
+      JsonArray content = step["content"].as<JsonArray>();
+      for (JsonVariant part : content) {
+        if (part["type"] == "text") {
+          String segment = part["text"] | "";
+          if (!segment.isEmpty()) {
+            if (!transcript.isEmpty()) transcript += " ";
+            transcript += segment;
+          }
+        }
+      }
+    }
+  }
+  transcript.trim();
+  Serial.print("[Gemini] Egyptian Arabic transcript: ");
+  Serial.println(transcript);
+  return transcript;
 }
 
 static String normalizeArabic(String s) {
-  s.replace("أ", "ا"); s.replace("إ", "ا"); s.replace("آ", "ا"); s.replace("ى", "ي");
+  s.replace("أ", "ا"); s.replace("إ", "ا"); s.replace("آ", "ا"); s.replace("ى", "ي"); s.replace("ة", "ه");
   const char *ar[] = {"٠","١","٢","٣","٤","٥","٦","٧","٨","٩"};
   for (int i = 0; i < 10; ++i) { String a = ar[i]; s.replace(a, String(i)); }
   s.replace("،", " "); s.replace("؟", " "); s.replace(",", " "); s.replace(".", " ");
@@ -193,12 +307,20 @@ static int findTemperature(const String &s) {
     while (i < (int)s.length() && isDigit((unsigned char)s[i])) v = v * 10 + s[i++] - '0';
     if (v >= 20 && v <= 28) return v;
   }
-  const char *spoken[] = {"عشرين","واحد وعشرين","اتنين وعشرين","اثنين وعشرين","تلاته وعشرين","ثلاثه وعشرين","اربعه وعشرين","خمسه وعشرين","سته وعشرين"};
-  for (int i = 8; i >= 1; --i) if (s.indexOf(spoken[i]) >= 0) return 20 + i;
-  if (s.indexOf(spoken[0]) >= 0) return 20;
+  struct SpokenTemp { const char *phrase; int value; };
+  static const SpokenTemp phrases[] = {
+    {"عشرين",20}, {"واحد وعشرين",21}, {"واحد وعشرون",21},
+    {"اتنين وعشرين",22}, {"اثنين وعشرين",22},
+    {"تلاته وعشرين",23}, {"ثلاثه وعشرين",23},
+    {"اربعه وعشرين",24}, {"اربعة وعشرين",24},
+    {"خمسه وعشرين",25}, {"خمسة وعشرين",25},
+    {"سته وعشرين",26}, {"ستة وعشرين",26},
+    {"سبعه وعشرين",27}, {"سبعة وعشرين",27},
+    {"تمانيه وعشرين",28}, {"تمانية وعشرين",28}, {"ثمانيه وعشرين",28}
+  };
+  for (const auto &item : phrases) if (s.indexOf(item.phrase) >= 0) return item.value;
   return -1;
 }
-
 static ParsedCommand parseCommand(const String &raw) {
   ParsedCommand out;
   String s = normalizeArabic(raw);
