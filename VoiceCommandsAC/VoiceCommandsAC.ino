@@ -93,7 +93,7 @@ static bool captureAudio() {
   }
   const double rms = sqrt((double)sumSquares / SAMPLE_COUNT);
   const int32_t peak = max(abs((int32_t)minSample), abs((int32_t)maxSample));
-  Serial.printf("[AUDIO] samples=%u min=%d max=%d peak=%ld RMS=%.1f clipped=%lu\\n",
+  Serial.printf("[AUDIO] samples=%u min=%d max=%d peak=%ld RMS=%.1f clipped=%lu\n",
                 (unsigned)captured, minSample, maxSample, (long)peak, rms,
                 (unsigned long)clippedSamples);
   if (peak < 100) Serial.println("[AUDIO] WARNING: near-silence. Check mic power, I2S routing and LEFT slot.");
