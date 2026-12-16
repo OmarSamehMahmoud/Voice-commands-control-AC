@@ -368,11 +368,6 @@ static const char *commandName(CommandType c) {
     case CMD_SET_TEMP: return "SET_TEMP"; default: return "CMD_NONE";
   }
 }
-struct UartFrame {
-  const uint8_t *bytes;
-  size_t length;
-};
-
 static const uint8_t FRAME_POWER_ON[]  = {0xDD,0x0B,0xFB,0x60,0xC5,0x01,0x22,0x00,0x14,0x00,0x00,0x00,0x11,0x8D};
 static const uint8_t FRAME_POWER_OFF[] = {0xDD,0x0B,0xFB,0x60,0xC5,0x00,0x22,0x00,0x14,0x00,0x00,0x00,0x01,0x9E};
 static const uint8_t FRAME_PLASMA_ON[] = {0xDD,0x0B,0xFB,0x60,0xC5,0x01,0x22,0x07,0x14,0x00,0x00,0x01,0x71,0x25};
@@ -390,49 +385,52 @@ static const uint8_t FRAME_TEMP_28[]   = {0xDD,0x0B,0xFB,0x60,0xCD,0x01,0x22,0x0
 static bool initCommandUart() {
   AC_UART.begin(AC_UART_BAUD, AC_UART_CONFIG, -1, AC_UART_TX_PIN);
   delay(20);
-  Serial.printf("[UART] TX initialized: GPIO%d, %lu baud, 8E1 (TX only).\\n",
+  Serial.printf("[UART] TX initialized: GPIO%d, %lu baud, 8E1 (TX only).\n",
                 AC_UART_TX_PIN, (unsigned long)AC_UART_BAUD);
   return true;
 }
 
-static UartFrame frameForCommand(const ParsedCommand &cmd) {
+// Return the selected frame through output parameters. This avoids Arduino
+// sketch auto-prototype issues with user-defined return types.
+static const uint8_t *frameForCommand(const ParsedCommand &cmd, size_t &frameLength) {
+  frameLength = 0;
   switch (cmd.type) {
-    case CMD_AC_ON:     return {FRAME_POWER_ON, sizeof(FRAME_POWER_ON)};
-    case CMD_AC_OFF:    return {FRAME_POWER_OFF, sizeof(FRAME_POWER_OFF)};
-    case CMD_PLASMA_ON: return {FRAME_PLASMA_ON, sizeof(FRAME_PLASMA_ON)};
-    case CMD_PLASMA_OFF:return {FRAME_PLASMA_OFF, sizeof(FRAME_PLASMA_OFF)};
+    case CMD_AC_ON:      frameLength = sizeof(FRAME_POWER_ON); return FRAME_POWER_ON;
+    case CMD_AC_OFF:     frameLength = sizeof(FRAME_POWER_OFF); return FRAME_POWER_OFF;
+    case CMD_PLASMA_ON:  frameLength = sizeof(FRAME_PLASMA_ON); return FRAME_PLASMA_ON;
+    case CMD_PLASMA_OFF: frameLength = sizeof(FRAME_PLASMA_OFF); return FRAME_PLASMA_OFF;
     case CMD_SET_TEMP:
       switch (cmd.temperature) {
-        case 20: return {FRAME_TEMP_20, sizeof(FRAME_TEMP_20)};
-        case 21: return {FRAME_TEMP_21, sizeof(FRAME_TEMP_21)};
-        case 22: return {FRAME_TEMP_22, sizeof(FRAME_TEMP_22)};
-        case 23: return {FRAME_TEMP_23, sizeof(FRAME_TEMP_23)};
-        case 24: return {FRAME_TEMP_24, sizeof(FRAME_TEMP_24)};
-        case 25: return {FRAME_TEMP_25, sizeof(FRAME_TEMP_25)};
-        case 26: return {FRAME_TEMP_26, sizeof(FRAME_TEMP_26)};
-        case 27: return {FRAME_TEMP_27, sizeof(FRAME_TEMP_27)};
-        case 28: return {FRAME_TEMP_28, sizeof(FRAME_TEMP_28)};
-        default: return {nullptr, 0};
+        case 20: frameLength = sizeof(FRAME_TEMP_20); return FRAME_TEMP_20;
+        case 21: frameLength = sizeof(FRAME_TEMP_21); return FRAME_TEMP_21;
+        case 22: frameLength = sizeof(FRAME_TEMP_22); return FRAME_TEMP_22;
+        case 23: frameLength = sizeof(FRAME_TEMP_23); return FRAME_TEMP_23;
+        case 24: frameLength = sizeof(FRAME_TEMP_24); return FRAME_TEMP_24;
+        case 25: frameLength = sizeof(FRAME_TEMP_25); return FRAME_TEMP_25;
+        case 26: frameLength = sizeof(FRAME_TEMP_26); return FRAME_TEMP_26;
+        case 27: frameLength = sizeof(FRAME_TEMP_27); return FRAME_TEMP_27;
+        case 28: frameLength = sizeof(FRAME_TEMP_28); return FRAME_TEMP_28;
+        default: return nullptr;
       }
-    default: return {nullptr, 0};
+    default: return nullptr;
   }
 }
 
-static void sendUartFrame(const UartFrame &frame) {
-  if (!frame.bytes || frame.length == 0) {
+static void sendUartFrame(const uint8_t *frameBytes, size_t frameLength) {
+  if (!frameBytes || frameLength == 0) {
     Serial.println("[UART] No frame mapped; nothing sent.");
     return;
   }
   Serial.print("[UART] TX HEX:");
-  for (size_t i = 0; i < frame.length; ++i) Serial.printf(" %02X", frame.bytes[i]);
+  for (size_t i = 0; i < frameLength; ++i) Serial.printf(" %02X", frameBytes[i]);
   Serial.println();
-  size_t written = AC_UART.write(frame.bytes, frame.length);
+  size_t written = AC_UART.write(frameBytes, frameLength);
   AC_UART.flush();
-  if (written == frame.length) {
-    Serial.printf("[UART] Sent %u bytes.\\n", (unsigned)written);
+  if (written == frameLength) {
+    Serial.printf("[UART] Sent %u bytes.\n", (unsigned)written);
   } else {
-    Serial.printf("[UART] WARNING: wrote %u/%u bytes.\\n",
-                  (unsigned)written, (unsigned)frame.length);
+    Serial.printf("[UART] WARNING: wrote %u/%u bytes.\n",
+                  (unsigned)written, (unsigned)frameLength);
   }
 }
 
@@ -445,8 +443,9 @@ static void executeLocalCommand(const ParsedCommand &cmd) {
   Serial.printf("[PARSER] Accepted: %s", commandName(cmd.type));
   if (cmd.type == CMD_SET_TEMP) Serial.printf(" %u C", cmd.temperature);
   Serial.println();
-  UartFrame frame = frameForCommand(cmd);
-  sendUartFrame(frame);
+  size_t frameLength = 0;
+  const uint8_t *frameBytes = frameForCommand(cmd, frameLength);
+  sendUartFrame(frameBytes, frameLength);
 }
 static void recordAndProcess(bool useCloudStt) {
   if (!captureAudio()) return;
