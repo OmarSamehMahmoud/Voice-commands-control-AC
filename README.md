@@ -26,28 +26,36 @@ Unknown, contradictory or ambiguous requests are rejected.
 3. Select ESP32S3 Dev Module.
 4. Enable USB CDC On Boot.
 5. Enable OPI PSRAM if offered for the selected target. Select 8 MB flash if offered.
-6. Install the ArduinoJson library by Benoit Blanchon.
+6. Install **ArduinoJson 7.x** by Benoit Blanchon (the sketch uses the ArduinoJson 7 `JsonDocument` API).
 7. Open VoiceCommandsAC.ino.
 8. Copy secrets.example.h to secrets.h and enter Wi-Fi and OpenAI credentials.
 9. Select the correct serial port and upload.
 
 The secrets.h file is excluded from Git.
 
-## First test
+## First test — microphone before cloud STT
 
-Open Serial Monitor at 115200 baud, select Newline, type r and press Enter. Speak one short command during the 4-second recording window. Inspect the transcript and parser result.
+1. Open Serial Monitor at 115200 baud and select Newline.
+2. Type `d` and press Enter. The board records four seconds and prints sample count, minimum, maximum, peak, RMS and clipping count. This diagnostic does **not** connect to Wi-Fi or call the API.
+3. Speak normally near the board microphone. Repeat in a quiet room and compare RMS/peak values. Near-zero values indicate an I2S/pin/slot or microphone issue; frequent clipping indicates excessive signal level.
+4. Only after the microphone diagnostics show a healthy signal, configure `secrets.h`, type `r`, and test one short voice command. Inspect the transcript and parser result.
 
 This first bring-up uses Serial Monitor as the recording trigger. A dedicated physical push-to-talk button and LCD feedback can be added after confirming the exact board revision and pin availability.
 
-## Microphone pins (initial mapping)
+## Confirmed microphone hardware — Main Board V2.2
 
-| Signal | GPIO |
+The target hardware is **ESP32-S3-EYE Main Board revision 2.2**. The onboard digital MEMS microphone is **MSM261S4030H0R**.
+
+| Signal | Schematic net / GPIO |
 |---|---:|
-| BCLK | 41 |
-| WS / LRCLK | 42 |
-| DATA | 2 |
+| I2S BCLK / SCK | GPIO 41 |
+| I2S WS / LRCK | GPIO 42 |
+| I2S DATA / SDOUT | GPIO 2 |
+| Channel selection | LEFT (L/R strap is low) |
 
-The mapping is based on ESP32-S3-EYE reference implementations. Confirm audio capture on the physical board revision before relying on transcription. Audio format is 16 kHz, mono, signed 16-bit PCM WAV, four seconds.
+The sketch configures Philips I2S standard mode, 32-bit slots, mono LEFT slot, and 16 kHz sampling. The microphone carries 24-bit audio in a 32-bit I2S slot; the current conversion keeps the upper 16 bits for the WAV payload. **This sample alignment and signal level still require verification on the physical board** using the `d` diagnostic before cloud transcription. Audio sent to STT is 16 kHz, mono, signed 16-bit PCM WAV, four seconds.
+
+The GPIO mapping is taken from the Espressif ESP32-S3-EYE Main Board V2.2 schematic. This is not a generic ESP32-S3 pin assignment.
 
 ## Security and safety
 
