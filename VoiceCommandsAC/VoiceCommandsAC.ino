@@ -142,6 +142,7 @@ static bool geminiPost(const String &url, const String &apiKey,
     return false;
   }
   http.addHeader("x-goog-api-key", apiKey);
+  http.addHeader("Api-Revision", "2026-05-20");
   if (contentType.length()) http.addHeader("Content-Type", contentType);
   int status = http.POST((uint8_t *)payload, payloadLength);
   response = http.getString();
@@ -173,14 +174,32 @@ static String transcribeAudio() {
   makeWavHeader(wav);
   memcpy(wav + 44, pcmBuffer, PCM_BYTES);
 
-  // Step 1: start a resumable Files API upload and obtain its upload URL.
+  // Step 1: start the resumable Files API upload and obtain its upload URL.
   const String uploadStartUrl = "https://generativelanguage.googleapis.com/upload/v1beta/files";
   const String metadata = "{\"file\":{\"display_name\":\"esp32_eye_voice_command.wav\"}}";
   const char *uploadUrlHeader[] = {"x-goog-upload-url"};
-  String startResponse, uploadUrl;
-  if (!geminiPost(uploadStartUrl, key, "application/json",
-                  (const uint8_t *)metadata.c_str(), metadata.length(),
-                  uploadUrlHeader, 1, startResponse, &uploadUrl)) {
+  WiFiClientSecure startClient;
+  startClient.setInsecure(); // Prototype only; replace with CA validation for production.
+  HTTPClient startHttp;
+  startHttp.setTimeout(30000);
+  startHttp.collectHeaders(uploadUrlHeader, 1);
+  if (!startHttp.begin(startClient, uploadStartUrl)) {
+    Serial.println("[Gemini] Could not start Files API upload.");
+    free(wav);
+    return "";
+  }
+  startHttp.addHeader("x-goog-api-key", key);
+  startHttp.addHeader("X-Goog-Upload-Protocol", "resumable");
+  startHttp.addHeader("X-Goog-Upload-Command", "start");
+  startHttp.addHeader("X-Goog-Upload-Header-Content-Length", String(wavSize));
+  startHttp.addHeader("X-Goog-Upload-Header-Content-Type", "audio/wav");
+  startHttp.addHeader("Content-Type", "application/json");
+  int startStatus = startHttp.POST((uint8_t *)metadata.c_str(), metadata.length());
+  String startResponse = startHttp.getString();
+  String uploadUrl = startHttp.header("x-goog-upload-url");
+  startHttp.end();
+  if (startStatus < 200 || startStatus >= 300) {
+    Serial.printf("[Gemini] Upload initialization HTTP %d: %s\n", startStatus, startResponse.c_str());
     free(wav);
     return "";
   }
