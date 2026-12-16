@@ -8,8 +8,9 @@ Arduino IDE firmware for Egyptian Arabic appliance voice commands on the **ESP32
 - Wi-Fi is used only to send the WAV recording to Google's **Gemini Transcribe 1** speech-to-text model.
 - The transcription language is explicitly set to **Arabic (Egypt), `ar-EG`**.
 - Local Arabic normalization, intent parsing, temperature validation and command decisions run on the ESP32-S3.
+- Accepted commands are mapped to the exact supplied hexadecimal UART frames and transmitted using UART1 TX-only (GPIO45, 9600 8E1).
 - No Google Assistant, no computer in the loop, no LLM command reasoning, and no model training.
-- UART transmission remains disabled until the actual appliance protocol and safe electrical interface are confirmed.
+- UART1 transmit-only is enabled for the 13 supplied command frames. TX is configured on GPIO45 at 9600 baud, 8E1. Confirm the actual board connector/pad and electrical compatibility before wiring.
 
 ## Speech-to-text service
 
@@ -75,13 +76,35 @@ The sketch configures Philips I2S standard mode, 32-bit slots, mono LEFT slot, a
 
 Audio sent to Gemini is 16 kHz, mono, signed 16-bit PCM WAV, four seconds.
 
+## UART command output
+
+UART1 is initialized as transmit-only on **GPIO45** using **9600 baud, 8 data bits, even parity, 1 stop bit (9600 8E1)**. The sketch sends the exact 14-byte frames supplied for POWER ON/OFF, PLASMA ON/OFF and temperatures 20..28. Frames are stored as byte arrays; checksum bytes are not recalculated or modified.
+
+| Function | UART frame |
+|---|---|
+| POWER ON | `DD 0B FB 60 C5 01 22 00 14 00 00 00 11 8D` |
+| POWER OFF | `DD 0B FB 60 C5 00 22 00 14 00 00 00 01 9E` |
+| PLASMA ON | `DD 0B FB 60 C5 01 22 07 14 00 00 01 71 25` |
+| PLASMA OFF | `DD 0B FB 60 C5 01 22 07 14 00 00 00 61 36` |
+| TEMP 20 | `DD 0B FB 60 C5 01 22 0A 14 00 00 01 A1 F2` |
+| TEMP 21 | `DD 0B FB 60 C6 01 22 09 14 00 00 01 A1 F2` |
+| TEMP 22 | `DD 0B FB 60 C7 01 22 09 14 00 00 01 B1 E1` |
+| TEMP 23 | `DD 0B FB 60 C8 01 22 09 14 00 00 01 41 50` |
+| TEMP 24 | `DD 0B FB 60 C9 01 22 09 14 00 00 01 51 3F` |
+| TEMP 25 | `DD 0B FB 60 CA 01 22 09 14 00 00 01 61 2E` |
+| TEMP 26 | `DD 0B FB 60 CB 01 22 09 14 00 00 01 71 1D` |
+| TEMP 27 | `DD 0B FB 60 CC 01 22 09 14 00 00 01 01 8C` |
+| TEMP 28 | `DD 0B FB 60 CD 01 22 09 14 00 00 01 11 7B` |
+
+**Electrical warning:** GPIO45 is a strapping pin on ESP32-S3. Confirm the selected GPIO45 pad is actually accessible on the ESP32-S3-EYE V2.2 assembly and that the appliance UART input is compatible with 3.3 V logic before connecting. Do not connect a 5 V or RS-232 signal directly to the ESP32. Connect signal ground only where the two boards' grounding/isolation design permits it. The sketch currently transmits immediately after a recognized command; first test with the appliance interface disconnected and verify the TX waveform/bytes using a 3.3 V-compatible logic analyzer or USB-UART adapter.
+
 ## Security and safety
 
 - The prototype currently uses `setInsecure()` for HTTPS. Replace this with Google root-CA certificate validation before production.
 - An API key embedded in firmware can be extracted from the device. For production, use a secure provisioning strategy or an authenticated proxy.
 - Never commit `secrets.h` or publish your Gemini API key.
-- Do not connect ESP32 GPIO directly to the appliance PCB until UART voltage levels, isolation, ground reference and the actual frame protocol have been verified.
-- This firmware currently logs accepted commands but sends **no UART bytes**.
+- Do not connect ESP32 GPIO directly to the appliance PCB until UART voltage levels, isolation and ground reference have been verified.
+- UART output is enabled in this firmware and sends the configured frames immediately after an accepted command. There is no response/acknowledgement parser yet.
 
 ## Troubleshooting
 
