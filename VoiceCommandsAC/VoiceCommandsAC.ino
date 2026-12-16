@@ -16,7 +16,9 @@
 #define OPENAI_API_KEY "YOUR_OPENAI_API_KEY"
 #endif
 
-// Initial ESP32-S3-EYE onboard microphone I2S mapping; verify on the actual revision.
+// ESP32-S3-EYE Main Board V2.2: onboard MSM261S4030H0R digital microphone.
+// Official schematic routing: SCK=GPIO41, WS=GPIO42, SDOUT=GPIO2.
+// L/R is strapped low on this board, so capture the LEFT I2S slot.
 static constexpr gpio_num_t MIC_BCLK = GPIO_NUM_41;
 static constexpr gpio_num_t MIC_WS = GPIO_NUM_42;
 static constexpr gpio_num_t MIC_DIN = GPIO_NUM_2;
@@ -34,7 +36,8 @@ struct ParsedCommand { CommandType type = CMD_NONE; uint8_t temperature = 0; boo
 
 static void printHelp() {
   Serial.println("\nESP32-S3-EYE Arabic Voice Controller");
-  Serial.println("Type r + Enter to record a 4-second command; h for help.");
+  Serial.println("Type d + Enter for microphone diagnostics (no internet).");
+  Serial.println("Type r + Enter to record and send one command for Arabic STT; h for help.");
 }
 
 static bool initMicrophone() {
@@ -78,11 +81,24 @@ static bool captureAudio() {
       pcmBuffer[captured++] = (int16_t)v;
     }
   }
-  uint64_t sum = 0;
-  for (size_t i = 0; i < SAMPLE_COUNT; ++i) { int32_t v = pcmBuffer[i]; sum += (uint64_t)(v * v); }
-  double rms = sqrt((double)sum / SAMPLE_COUNT);
-  Serial.printf("[AUDIO] Captured %u samples; RMS %.1f\n", (unsigned)captured, rms);
-  if (rms < 35) Serial.println("[AUDIO] Warning: very quiet input; check mic pins/slot.");
+  uint64_t sumSquares = 0;
+  int16_t minSample = 32767, maxSample = -32768;
+  uint32_t clippedSamples = 0;
+  for (size_t i = 0; i < SAMPLE_COUNT; ++i) {
+    const int32_t v = pcmBuffer[i];
+    sumSquares += (uint64_t)(v * v);
+    if (pcmBuffer[i] < minSample) minSample = pcmBuffer[i];
+    if (pcmBuffer[i] > maxSample) maxSample = pcmBuffer[i];
+    if (pcmBuffer[i] >= 32760 || pcmBuffer[i] <= -32760) ++clippedSamples;
+  }
+  const double rms = sqrt((double)sumSquares / SAMPLE_COUNT);
+  const int32_t peak = max(abs((int32_t)minSample), abs((int32_t)maxSample));
+  Serial.printf("[AUDIO] samples=%u min=%d max=%d peak=%ld RMS=%.1f clipped=%lu\\n",
+                (unsigned)captured, minSample, maxSample, (long)peak, rms,
+                (unsigned long)clippedSamples);
+  if (peak < 100) Serial.println("[AUDIO] WARNING: near-silence. Check mic power, I2S routing and LEFT slot.");
+  else if (rms < 250) Serial.println("[AUDIO] NOTE: low level. Speak closer/louder; inspect gain and sample alignment.");
+  if (clippedSamples > SAMPLE_COUNT / 100) Serial.println("[AUDIO] WARNING: clipping detected; reduce input level if possible.");
   return true;
 }
 
@@ -218,8 +234,12 @@ static void executeLocalCommand(const ParsedCommand &cmd) {
   // UART intentionally not sent until the real AC frame format and safe interface are confirmed.
   Serial.println("[UART] Placeholder only: no bytes transmitted.");
 }
-static void recordAndProcess() {
+static void recordAndProcess(bool useCloudStt) {
   if (!captureAudio()) return;
+  if (!useCloudStt) {
+    Serial.println("[DIAG] Microphone capture completed. No Wi-Fi or API request was made.");
+    return;
+  }
   String transcript = transcribeAudio();
   if (transcript.isEmpty()) { Serial.println("[MAIN] No transcript."); return; }
   executeLocalCommand(parseCommand(transcript));
@@ -239,7 +259,8 @@ void setup() {
 void loop() {
   while (Serial.available()) {
     char c = (char)Serial.read();
-    if (c == 'r' || c == 'R') recordAndProcess();
+    if (c == 'd' || c == 'D') recordAndProcess(false);
+    if (c == 'r' || c == 'R') recordAndProcess(true);
     if (c == 'h' || c == 'H') printHelp();
   }
   delay(10);
