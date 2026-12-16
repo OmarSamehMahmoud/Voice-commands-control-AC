@@ -28,6 +28,15 @@ static constexpr size_t SAMPLE_COUNT = SAMPLE_RATE * RECORD_SECONDS;
 static constexpr size_t PCM_BYTES = SAMPLE_COUNT * sizeof(int16_t);
 static constexpr i2s_port_t MIC_I2S_PORT = I2S_NUM_0;
 
+// UART transmit-only connection to the appliance controller.
+// GPIO45 is the selected TX pin from the ESP32-S3-EYE V2.2 pin review.
+// Verify the physical connector/pad and electrical levels before wiring.
+static constexpr int AC_UART_TX_PIN = 45;
+static constexpr uint32_t AC_UART_BAUD = 9600;
+static constexpr uint32_t AC_UART_CONFIG = SERIAL_8E1;
+static HardwareSerial AC_UART(1);
+
+
 static i2s_chan_handle_t rx_handle = nullptr;
 static int16_t *pcmBuffer = nullptr;
 
@@ -359,13 +368,85 @@ static const char *commandName(CommandType c) {
     case CMD_SET_TEMP: return "SET_TEMP"; default: return "CMD_NONE";
   }
 }
+struct UartFrame {
+  const uint8_t *bytes;
+  size_t length;
+};
+
+static const uint8_t FRAME_POWER_ON[]  = {0xDD,0x0B,0xFB,0x60,0xC5,0x01,0x22,0x00,0x14,0x00,0x00,0x00,0x11,0x8D};
+static const uint8_t FRAME_POWER_OFF[] = {0xDD,0x0B,0xFB,0x60,0xC5,0x00,0x22,0x00,0x14,0x00,0x00,0x00,0x01,0x9E};
+static const uint8_t FRAME_PLASMA_ON[] = {0xDD,0x0B,0xFB,0x60,0xC5,0x01,0x22,0x07,0x14,0x00,0x00,0x01,0x71,0x25};
+static const uint8_t FRAME_PLASMA_OFF[]= {0xDD,0x0B,0xFB,0x60,0xC5,0x01,0x22,0x07,0x14,0x00,0x00,0x00,0x61,0x36};
+static const uint8_t FRAME_TEMP_20[]   = {0xDD,0x0B,0xFB,0x60,0xC5,0x01,0x22,0x0A,0x14,0x00,0x00,0x01,0xA1,0xF2};
+static const uint8_t FRAME_TEMP_21[]   = {0xDD,0x0B,0xFB,0x60,0xC6,0x01,0x22,0x09,0x14,0x00,0x00,0x01,0xA1,0xF2};
+static const uint8_t FRAME_TEMP_22[]   = {0xDD,0x0B,0xFB,0x60,0xC7,0x01,0x22,0x09,0x14,0x00,0x00,0x01,0xB1,0xE1};
+static const uint8_t FRAME_TEMP_23[]   = {0xDD,0x0B,0xFB,0x60,0xC8,0x01,0x22,0x09,0x14,0x00,0x00,0x01,0x41,0x50};
+static const uint8_t FRAME_TEMP_24[]   = {0xDD,0x0B,0xFB,0x60,0xC9,0x01,0x22,0x09,0x14,0x00,0x00,0x01,0x51,0x3F};
+static const uint8_t FRAME_TEMP_25[]   = {0xDD,0x0B,0xFB,0x60,0xCA,0x01,0x22,0x09,0x14,0x00,0x00,0x01,0x61,0x2E};
+static const uint8_t FRAME_TEMP_26[]   = {0xDD,0x0B,0xFB,0x60,0xCB,0x01,0x22,0x09,0x14,0x00,0x00,0x01,0x71,0x1D};
+static const uint8_t FRAME_TEMP_27[]   = {0xDD,0x0B,0xFB,0x60,0xCC,0x01,0x22,0x09,0x14,0x00,0x00,0x01,0x01,0x8C};
+static const uint8_t FRAME_TEMP_28[]   = {0xDD,0x0B,0xFB,0x60,0xCD,0x01,0x22,0x09,0x14,0x00,0x00,0x01,0x11,0x7B};
+
+static bool initCommandUart() {
+  AC_UART.begin(AC_UART_BAUD, AC_UART_CONFIG, -1, AC_UART_TX_PIN);
+  delay(20);
+  Serial.printf("[UART] TX initialized: GPIO%d, %lu baud, 8E1 (TX only).\\n",
+                AC_UART_TX_PIN, (unsigned long)AC_UART_BAUD);
+  return true;
+}
+
+static UartFrame frameForCommand(const ParsedCommand &cmd) {
+  switch (cmd.type) {
+    case CMD_AC_ON:     return {FRAME_POWER_ON, sizeof(FRAME_POWER_ON)};
+    case CMD_AC_OFF:    return {FRAME_POWER_OFF, sizeof(FRAME_POWER_OFF)};
+    case CMD_PLASMA_ON: return {FRAME_PLASMA_ON, sizeof(FRAME_PLASMA_ON)};
+    case CMD_PLASMA_OFF:return {FRAME_PLASMA_OFF, sizeof(FRAME_PLASMA_OFF)};
+    case CMD_SET_TEMP:
+      switch (cmd.temperature) {
+        case 20: return {FRAME_TEMP_20, sizeof(FRAME_TEMP_20)};
+        case 21: return {FRAME_TEMP_21, sizeof(FRAME_TEMP_21)};
+        case 22: return {FRAME_TEMP_22, sizeof(FRAME_TEMP_22)};
+        case 23: return {FRAME_TEMP_23, sizeof(FRAME_TEMP_23)};
+        case 24: return {FRAME_TEMP_24, sizeof(FRAME_TEMP_24)};
+        case 25: return {FRAME_TEMP_25, sizeof(FRAME_TEMP_25)};
+        case 26: return {FRAME_TEMP_26, sizeof(FRAME_TEMP_26)};
+        case 27: return {FRAME_TEMP_27, sizeof(FRAME_TEMP_27)};
+        case 28: return {FRAME_TEMP_28, sizeof(FRAME_TEMP_28)};
+        default: return {nullptr, 0};
+      }
+    default: return {nullptr, 0};
+  }
+}
+
+static void sendUartFrame(const UartFrame &frame) {
+  if (!frame.bytes || frame.length == 0) {
+    Serial.println("[UART] No frame mapped; nothing sent.");
+    return;
+  }
+  Serial.print("[UART] TX HEX:");
+  for (size_t i = 0; i < frame.length; ++i) Serial.printf(" %02X", frame.bytes[i]);
+  Serial.println();
+  size_t written = AC_UART.write(frame.bytes, frame.length);
+  AC_UART.flush();
+  if (written == frame.length) {
+    Serial.printf("[UART] Sent %u bytes.\\n", (unsigned)written);
+  } else {
+    Serial.printf("[UART] WARNING: wrote %u/%u bytes.\\n",
+                  (unsigned)written, (unsigned)frame.length);
+  }
+}
+
 static void executeLocalCommand(const ParsedCommand &cmd) {
   if (!cmd.valid) { Serial.println("[PARSER] Unknown/ambiguous command; rejected."); return; }
+  if (cmd.type == CMD_SET_TEMP && (cmd.temperature < 20 || cmd.temperature > 28)) {
+    Serial.println("[PARSER] Temperature outside supported range 20..28; rejected.");
+    return;
+  }
   Serial.printf("[PARSER] Accepted: %s", commandName(cmd.type));
   if (cmd.type == CMD_SET_TEMP) Serial.printf(" %u C", cmd.temperature);
   Serial.println();
-  // UART intentionally not sent until the real AC frame format and safe interface are confirmed.
-  Serial.println("[UART] Placeholder only: no bytes transmitted.");
+  UartFrame frame = frameForCommand(cmd);
+  sendUartFrame(frame);
 }
 static void recordAndProcess(bool useCloudStt) {
   if (!captureAudio()) return;
@@ -387,6 +468,7 @@ void setup() {
   if (!pcmBuffer) pcmBuffer = (int16_t *)malloc(PCM_BYTES);
   if (!pcmBuffer) { Serial.println("[FATAL] Audio buffer allocation failed."); while (true) delay(1000); }
   if (!initMicrophone()) { Serial.println("[FATAL] Microphone init failed."); while (true) delay(1000); }
+  if (!initCommandUart()) { Serial.println("[FATAL] UART init failed."); while (true) delay(1000); }
   printHelp();
 }
 void loop() {
