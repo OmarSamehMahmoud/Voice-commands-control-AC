@@ -127,16 +127,11 @@ static bool connectWiFi() {
 
 static bool geminiPost(const String &url, const String &apiKey,
                        const String &contentType, const uint8_t *payload,
-                       size_t payloadLength, const char *const *responseHeaders,
-                       size_t responseHeaderCount, String &response,
-                       String *capturedHeader = nullptr) {
+                       size_t payloadLength, String &response) {
   WiFiClientSecure client;
   client.setInsecure(); // Prototype only; replace with CA validation for production.
   HTTPClient http;
   http.setTimeout(45000);
-  if (responseHeaders && responseHeaderCount) {
-    http.collectHeaders(responseHeaders, responseHeaderCount);
-  }
   if (!http.begin(client, url)) {
     Serial.println("[Gemini] HTTPS begin failed.");
     return false;
@@ -146,7 +141,6 @@ static bool geminiPost(const String &url, const String &apiKey,
   if (contentType.length()) http.addHeader("Content-Type", contentType);
   int status = http.POST((uint8_t *)payload, payloadLength);
   response = http.getString();
-  if (capturedHeader) *capturedHeader = http.header("x-goog-upload-url");
   http.end();
   if (status < 200 || status >= 300) {
     Serial.printf("[Gemini] HTTP %d: %s\n", status, response.c_str());
@@ -154,7 +148,6 @@ static bool geminiPost(const String &url, const String &apiKey,
   }
   return true;
 }
-
 static String transcribeAudio() {
   String key = GEMINI_API_KEY;
   if (key.length() < 20 || key.startsWith("YOUR_")) {
@@ -274,8 +267,7 @@ static String transcribeAudio() {
   String response;
   const String interactionsUrl = "https://generativelanguage.googleapis.com/v1beta/interactions";
   if (!geminiPost(interactionsUrl, key, "application/json",
-                  (const uint8_t *)requestBody.c_str(), requestBody.length(),
-                  nullptr, 0, response)) {
+                  (const uint8_t *)requestBody.c_str(), requestBody.length(), response)) {
     return "";
   }
 
