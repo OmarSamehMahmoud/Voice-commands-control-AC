@@ -399,8 +399,8 @@ static ParsedCommand parseCommand(const String &raw) {
 
   bool ac = s.indexOf("تكييف") >= 0 || s.indexOf("مكيف") >= 0 ||
             s.indexOf("air conditioner") >= 0 || s.indexOf("air conditioning") >= 0 ||
-            s.indexOf(" ac") >= 0 || s.endsWith("ac") ||
-            s.indexOf("climatiseur") >= 0 || s.indexOf("climatisation") >= 0 ||
+            s.startsWith("ac ") || s.indexOf(" ac") >= 0 || s.endsWith("ac") ||
+            s.startsWith("clim ") || s.indexOf("climatiseur") >= 0 || s.indexOf("climatisation") >= 0 ||
             s.indexOf(" clim") >= 0 || s.endsWith("clim");
   bool plasma = s.indexOf("بلازما") >= 0 || s.indexOf("plasma") >= 0;
   bool tempIntent = hasAny(s, tempWords, sizeof(tempWords) / sizeof(tempWords[0]));
