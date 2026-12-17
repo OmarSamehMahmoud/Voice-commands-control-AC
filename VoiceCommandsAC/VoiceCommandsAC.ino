@@ -44,9 +44,10 @@ enum CommandType : uint8_t { CMD_NONE, CMD_AC_ON, CMD_AC_OFF, CMD_PLASMA_ON, CMD
 struct ParsedCommand { CommandType type = CMD_NONE; uint8_t temperature = 0; bool valid = false; };
 
 static void printHelp() {
-  Serial.println("\nESP32-S3-EYE Arabic Voice Controller");
+  Serial.println("\nESP32-S3-EYE Multilingual Voice Controller");
+  Serial.println("Languages: Egyptian Arabic, English, and French (automatic detection).");
   Serial.println("Type d + Enter for microphone diagnostics (no internet).");
-  Serial.println("Type r + Enter to record and send one command for Arabic STT; h for help.");
+  Serial.println("Type r + Enter to record and send one voice command; h for help.");
 }
 
 static bool initMicrophone() {
@@ -246,7 +247,7 @@ static String transcribeAudio() {
     return "";
   }
 
-  // Step 3: ask the dedicated Gemini Transcribe model for Egyptian Arabic.
+  // Step 3: Gemini Transcribe automatically detects Arabic, English, or French.
   JsonDocument requestDoc;
   requestDoc["model"] = "gemini-transcribe-1";
   JsonArray input = requestDoc["input"].to<JsonArray>();
@@ -257,12 +258,17 @@ static String transcribeAudio() {
 
   JsonObject transcriptionConfig =
       requestDoc["generation_config"]["transcription_config"].to<JsonObject>();
-  JsonArray languageCodes = transcriptionConfig["language_codes"].to<JsonArray>();
-  languageCodes.add("ar-EG");
+  // Omit language_codes to enable Gemini's automatic language detection
+  // and support code-switching across Arabic, English, and French.
   JsonArray vocabulary = transcriptionConfig["custom_vocabulary"].to<JsonArray>();
   vocabulary.add("التكييف");
   vocabulary.add("المكيف");
   vocabulary.add("البلازما");
+  vocabulary.add("air conditioner");
+  vocabulary.add("air conditioning");
+  vocabulary.add("plasma");
+  vocabulary.add("climatiseur");
+  vocabulary.add("climatisation");
   vocabulary.add("افتح التكييف");
   vocabulary.add("اقفل التكييف");
   vocabulary.add("افتح البلازما");
@@ -304,16 +310,18 @@ static String transcribeAudio() {
     }
   }
   transcript.trim();
-  Serial.print("[Gemini] Egyptian Arabic transcript: ");
+  Serial.print("[Gemini] Detected-language transcript: ");
   Serial.println(transcript);
   return transcript;
 }
 
 static String normalizeArabic(String s) {
+  s.toLowerCase(); // English/French command matching is case-insensitive.
   s.replace("أ", "ا"); s.replace("إ", "ا"); s.replace("آ", "ا"); s.replace("ى", "ي"); s.replace("ة", "ه");
   const char *ar[] = {"٠","١","٢","٣","٤","٥","٦","٧","٨","٩"};
   for (int i = 0; i < 10; ++i) { String a = ar[i]; s.replace(a, String(i)); }
   s.replace("،", " "); s.replace("؟", " "); s.replace(",", " "); s.replace(".", " ");
+  s.replace("!", " "); s.replace("?", " "); s.replace(";", " ");
   while (s.indexOf("  ") >= 0) s.replace("  ", " ");
   s.trim(); return s;
 }
@@ -322,21 +330,45 @@ static bool hasAny(const String &s, const char *const *words, size_t n) {
   return false;
 }
 static int findTemperature(const String &s) {
+  // Numeric temperatures work in all three languages.
   for (int i = 0; i < (int)s.length(); ++i) if (isDigit((unsigned char)s[i])) {
     int v = 0;
     while (i < (int)s.length() && isDigit((unsigned char)s[i])) v = v * 10 + s[i++] - '0';
     if (v >= 20 && v <= 28) return v;
   }
   struct SpokenTemp { const char *phrase; int value; };
+  // Longer phrases are checked before shorter prefixes (e.g. "twenty one" before "twenty").
   static const SpokenTemp phrases[] = {
-    {"عشرين",20}, {"واحد وعشرين",21}, {"واحد وعشرون",21},
+    // Egyptian Arabic
+    {"واحد وعشرين",21}, {"واحد وعشرون",21},
     {"اتنين وعشرين",22}, {"اثنين وعشرين",22},
     {"تلاته وعشرين",23}, {"ثلاثه وعشرين",23},
     {"اربعه وعشرين",24}, {"اربعة وعشرين",24},
     {"خمسه وعشرين",25}, {"خمسة وعشرين",25},
     {"سته وعشرين",26}, {"ستة وعشرين",26},
     {"سبعه وعشرين",27}, {"سبعة وعشرين",27},
-    {"تمانيه وعشرين",28}, {"تمانية وعشرين",28}, {"ثمانيه وعشرين",28}
+    {"تمانيه وعشرين",28}, {"تمانية وعشرين",28}, {"ثمانيه وعشرين",28},
+    {"عشرين",20},
+    // English
+    {"twenty eight",28}, {"twenty-eight",28},
+    {"twenty seven",27}, {"twenty-seven",27},
+    {"twenty six",26}, {"twenty-six",26},
+    {"twenty five",25}, {"twenty-five",25},
+    {"twenty four",24}, {"twenty-four",24},
+    {"twenty three",23}, {"twenty-three",23},
+    {"twenty two",22}, {"twenty-two",22},
+    {"twenty one",21}, {"twenty-one",21},
+    {"twenty",20},
+    // French (accented and unaccented variants)
+    {"vingt huit",28}, {"vingt-huit",28},
+    {"vingt sept",27}, {"vingt-sept",27},
+    {"vingt six",26}, {"vingt-six",26},
+    {"vingt cinq",25}, {"vingt-cinq",25},
+    {"vingt quatre",24}, {"vingt-quatre",24},
+    {"vingt trois",23}, {"vingt-trois",23},
+    {"vingt deux",22}, {"vingt-deux",22},
+    {"vingt et un",21}, {"vingt-et-un",21},
+    {"vingt",20}
   };
   for (const auto &item : phrases) if (s.indexOf(item.phrase) >= 0) return item.value;
   return -1;
@@ -344,13 +376,36 @@ static int findTemperature(const String &s) {
 static ParsedCommand parseCommand(const String &raw) {
   ParsedCommand out;
   String s = normalizeArabic(raw);
-  const char *on[] = {"افتح","شغل","شغللي","ولع"};
-  const char *off[] = {"اقفل","اطفي","طفي","وقف","اغلق"};
-  const char *tempWords[] = {"حراره","حرارة","درجة","درجه","ظبط","خلي"};
-  bool turnOn = hasAny(s, on, 4), turnOff = hasAny(s, off, 5);
-  bool ac = s.indexOf("تكييف") >= 0 || s.indexOf("مكيف") >= 0;
-  bool plasma = s.indexOf("بلازما") >= 0;
-  bool tempIntent = hasAny(s, tempWords, 6);
+
+  // ON commands: Egyptian Arabic, English, and French.
+  const char *on[] = {
+    "افتح","شغل","شغللي","ولع",
+    "turn on","switch on","power on","open","start",
+    "allume","allumer","active","activer","demarre","démarre","mets en marche"
+  };
+  // OFF commands: Egyptian Arabic, English, and French.
+  const char *off[] = {
+    "اقفل","اطفي","طفي","وقف","اغلق",
+    "turn off","switch off","power off","close","stop",
+    "eteins","éteins","eteindre","desactive","désactive","arrete","arrête","arret"
+  };
+  const char *tempWords[] = {
+    "حراره","حرارة","درجة","درجه","ظبط","خلي",
+    "temperature","temp","set to","set temperature","make it",
+    "température","temperature","regle","règle","mets a","mets à","fixe"
+  };
+  bool turnOn = hasAny(s, on, sizeof(on) / sizeof(on[0]));
+  bool turnOff = hasAny(s, off, sizeof(off) / sizeof(off[0]));
+
+  bool ac = s.indexOf("تكييف") >= 0 || s.indexOf("مكيف") >= 0 ||
+            s.indexOf("air conditioner") >= 0 || s.indexOf("air conditioning") >= 0 ||
+            s.indexOf("ac ") >= 0 || s == "ac" ||
+            s.indexOf("climatiseur") >= 0 || s.indexOf("climatisation") >= 0 ||
+            s.indexOf("clim ") >= 0 || s == "clim";
+  bool plasma = s.indexOf("بلازما") >= 0 || s.indexOf("plasma") >= 0;
+  bool tempIntent = hasAny(s, tempWords, sizeof(tempWords) / sizeof(tempWords[0]));
+
+  // Never execute if the utterance names both appliances or contradictory actions.
   if ((ac && plasma) || (turnOn && turnOff)) return out;
 
   int t = findTemperature(s);
@@ -460,7 +515,7 @@ static void recordAndProcess(bool useCloudStt) {
 
 void setup() {
   Serial.begin(115200); delay(1200);
-  Serial.println("\nStarting ESP32-S3-EYE Arabic voice controller");
+  Serial.println("\nStarting ESP32-S3-EYE multilingual voice controller (Arabic/English/French)");
   if (psramFound()) Serial.printf("[MEM] PSRAM: %u bytes\n", ESP.getPsramSize());
   else Serial.println("[MEM] WARNING: PSRAM not detected; check board settings.");
   pcmBuffer = (int16_t *)heap_caps_malloc(PCM_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
