@@ -28,7 +28,9 @@ The microWakeWord training service accepts a custom phrase and produces an INT8 
 Important compatibility distinction:
 
 - The microWakeWord artifact is a streaming TFLite model intended for the microWakeWord runtime (not an Espressif WakeNet `wn9_*.bin` model).
-- This repository uses a custom Arduino firmware. The TFLite artifact cannot simply be copied into the sketch; an on-device TensorFlow Lite Micro inference path and the matching microWakeWord audio feature frontend must be integrated.
+- The training manifest must use schema `version: 2`; the current trainer emits the v2 fields (`trained_languages`, `feature_step_size`, and `tensor_arena_size`). The checked-in KOJI config is set to version 2 for this reason.
+- ESPHome's current microWakeWord implementation uses Espressif `esp-tflite-micro`, `esp-nn`, and `esp-micro-speech-features`, then performs the feature scaling and streaming inference loop. This is the best implementation reference for the custom Arduino firmware. It is not a drop-in Arduino library: the component's task scheduling, audio frontend state, tensor arena, model input/output state, and probability window must be ported/adapted and compiled against the project's ESP32 Arduino/ESP-IDF versions.
+- The current firmware uses Arduino APIs and a custom I2S capture path. The TFLite artifact cannot simply be copied into the sketch; an on-device TensorFlow Lite Micro inference path and the exact matching microWakeWord feature frontend must be integrated.
 - Do not attempt to load a microWakeWord TFLite file through ESP-SR WakeNet APIs.
 - Do not replace the current I2S microphone configuration or the command parser/UART mapping while adding wake-word detection.
 
@@ -66,7 +68,7 @@ The exact model filename and manifest fields should be preserved from the downlo
 
 1. Generate the custom **KOJI** model using the microWakeWord training service.
 2. Inspect the model tensor input/output shapes, quantization parameters, operator set, streaming state, and manifest thresholds.
-3. Vendor a compatible TensorFlow Lite Micro runtime and the exact microWakeWord feature-extraction implementation/version required by the model.
+3. Integrate Espressif's TensorFlow Lite Micro runtime and the matching micro-speech feature frontend, using ESPHome's microWakeWord component as the reference implementation; pin compatible component versions and verify against the project's Arduino-ESP32 core.
 4. Implement a streaming audio frontend that consumes the existing 16 kHz microphone stream without blocking I2S capture.
 5. Add a state machine:
    - `WAKE_LISTENING`: local KOJI detection, no network requests.
