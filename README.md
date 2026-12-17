@@ -1,13 +1,13 @@
-# ESP32-S3-EYE Egyptian Arabic Voice Controller
+# ESP32-S3-EYE Multilingual Voice Controller
 
-Arduino IDE firmware for Egyptian Arabic appliance voice commands on the **ESP32-S3-EYE Main Board V2.2**.
+Arduino IDE firmware for Egyptian Arabic, English, and French appliance voice commands on the **ESP32-S3-EYE Main Board V2.2**.
 
 ## Architecture
 
 - The onboard microphone records a short command.
 - Wi-Fi is used only to send the WAV recording to Google's **Gemini Transcribe 1** speech-to-text model.
-- The transcription language is explicitly set to **Arabic (Egypt), `ar-EG`**.
-- Local Arabic normalization, intent parsing, temperature validation and command decisions run on the ESP32-S3.
+- Gemini automatically detects the spoken language; Arabic (Egypt), English, and French are supported command languages.
+- Local Arabic normalization, English/French command matching, intent parsing, temperature validation and command decisions run on the ESP32-S3.
 - Accepted commands are mapped to the exact supplied hexadecimal UART frames and transmitted using UART1 TX-only (GPIO45, 9600 8E1).
 - No Google Assistant, no computer in the loop, no LLM command reasoning, and no model training.
 - UART1 transmit-only is enabled for the 13 supplied command frames. TX is configured on GPIO45 at 9600 baud, 8E1. Confirm the actual board connector/pad and electrical compatibility before wiring.
@@ -17,9 +17,9 @@ Arduino IDE firmware for Egyptian Arabic appliance voice commands on the **ESP32
 - Provider: Google Gemini API
 - Model: `gemini-transcribe-1`
 - Endpoint: Gemini Interactions API (`v1beta/interactions`)
-- Language hint: `ar-EG`
+- Language selection: automatic detection (no fixed `language_codes` hint), allowing multilingual recognition and code-switching.
 - Mode: verbatim transcription
-- Custom vocabulary includes the appliance names and common command phrases.
+- Custom vocabulary includes appliance names in Arabic, English, and French.
 - Audio upload uses Google's resumable Files API. Uploaded files are automatically deleted by Google after 48 hours.
 
 **Free tier:** Google's current model pricing page lists a Free Tier for Gemini Transcribe 1. Free-tier availability and request/rate limits are controlled by Google and may change; this is not a promise of unlimited or lifetime-free usage. The free tier indicates that submitted data may be used to improve Google's products. Review Google's current terms and pricing before using private audio.
@@ -28,13 +28,12 @@ Create an API key in [Google AI Studio](https://aistudio.google.com/apikey). The
 
 ## Commands
 
-- افتح التكييف / شغل التكييف -> `AC_ON`
-- اقفل التكييف / اطفي التكييف -> `AC_OFF`
-- افتح البلازما -> `PLASMA_ON`
-- اقفل البلازما -> `PLASMA_OFF`
-- ظبط الحرارة على 24 -> `SET_TEMP(24)`, allowed range 20..28
+- Arabic: افتح التكييف / شغل التكييف -> `AC_ON`; اقفل التكييف / اطفي التكييف -> `AC_OFF`; افتح البلازما -> `PLASMA_ON`; اقفل البلازما -> `PLASMA_OFF`.
+- English: turn on the AC / open the air conditioner; turn off the AC / close the air conditioner; turn on/off the plasma.
+- French: allume le climatiseur; éteins le climatiseur; allume/éteins le plasma.
+- Temperature: ظبط الحرارة على 24 / set the AC to 24 / règle la température à 24 -> `SET_TEMP(24)`, allowed range 20..28.
 
-Spoken temperature phrases from twenty through twenty-eight are normalized locally. Unknown, contradictory or ambiguous requests are rejected.
+Spoken temperature words from twenty through twenty-eight are recognized in Arabic, English, and French. Numeric temperatures work in all three languages. Unknown, contradictory or ambiguous requests are rejected; a device name is required for power commands.
 
 ## Arduino IDE setup
 
@@ -56,7 +55,7 @@ The local `secrets.h` file is excluded from Git.
 1. Open Serial Monitor at 115200 baud and select Newline.
 2. Type `d` and press Enter. The board records four seconds and prints sample count, minimum, maximum, peak, RMS and clipping count. This diagnostic does **not** connect to Wi-Fi or call Gemini.
 3. Speak normally near the onboard microphone. Repeat in a quiet room and compare RMS/peak values.
-4. After confirming a healthy microphone signal and adding the Gemini API key, type `r` and speak one short Egyptian Arabic command.
+4. After confirming a healthy microphone signal and adding the Gemini API key, type `r` and speak one short command in Arabic, English, or French.
 5. Inspect the returned transcript and the local parser decision in Serial Monitor.
 
 The first bring-up uses Serial Monitor as the recording trigger. A physical push-to-talk button and LCD feedback can be added later.
