@@ -93,6 +93,7 @@ The exact model filename and manifest fields should be preserved from the downlo
 - [x] Dedicated integration branch created.
 - [x] Existing Arduino firmware and hardware configuration reviewed.
 - [x] Target wake phrase fixed as **KOJI**.
-- [ ] Generate and obtain the KOJI TFLite model package.
-- [ ] Integrate the matching TFLite Micro runtime and audio frontend.
+- [x] Add a reproducible Colab training notebook with Drive persistence and a TTS pronunciation-review checkpoint.
+- [ ] Run training and obtain the KOJI TFLite model package.
+- [ ] Integrate the matching TFLite Micro runtime and audio frontend (using ESPHome's current component as the implementation reference).
 - [ ] Compile and test on ESP32-S3-EYE V2.2.
