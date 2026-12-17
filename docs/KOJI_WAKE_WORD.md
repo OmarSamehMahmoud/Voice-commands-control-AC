@@ -34,6 +34,19 @@ Important compatibility distinction:
 
 Training service: https://microwakeword.com/
 
+### Self-hosted training configuration added to this repository
+
+A second route is now prepared so the project is not dependent on a hosted training account:
+
+- Configuration: `tools/koji-training/koji.yaml`
+- Trainer: [interkelstar/microwakeword-trainer](https://github.com/interkelstar/microwakeword-trainer)
+- The configuration targets the exact Latin-script phrase **KOJI**, includes near-homophone negatives such as KOGI, GOJI, CODY and COZY, and starts with 25,000 synthetic training samples plus 5,000 validation samples.
+- It uses English Piper voices because the wake phrase is spoken as “KOH-jee”. The generated voice previews must be checked: a model trained on a mispronounced synthetic phrase will not reliably detect the intended pronunciation.
+- The trainer is documented for Linux/WSL2, requires about 15 GB of disk space, and reports 8–14 hours for CPU training at its 50k-sample reference scale. Its documented synthesis and feature preparation phases add further time. This is not a one-click or instant CPU job.
+- This produces a microWakeWord TFLite model, **not** a ready-to-flash Arduino firmware image. The custom TFLite Micro + feature frontend integration described below is still required.
+
+The training config is a starter recipe, not a validated model. It must be evaluated with real KOJI recordings and hard negatives from the actual room before choosing the final detection threshold.
+
 ## Required model artifacts
 
 Place the generated and downloaded files in:
