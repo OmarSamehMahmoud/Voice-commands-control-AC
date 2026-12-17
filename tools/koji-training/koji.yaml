@@ -7,7 +7,7 @@ model_name: koji
 wake_word: "KOJI"
 author: OmarSamehMahmoud
 trained_languages: ["en"]
-version: 1
+version: 2
 
 train_with_recordings: false
 
