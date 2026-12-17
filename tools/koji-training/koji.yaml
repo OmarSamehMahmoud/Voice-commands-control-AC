@@ -1,0 +1,90 @@
+# KOJI custom wake-word training configuration
+# Based on the MIT-licensed microWakeWord trainer configuration format.
+# Target phrase is the Latin-script wake word KOJI (pronounced "KOH-jee").
+# Review the generated TTS previews before committing to a long training run.
+
+model_name: koji
+wake_word: "KOJI"
+author: OmarSamehMahmoud
+trained_languages: ["en"]
+version: 1
+
+train_with_recordings: false
+
+target_phrases:
+  - "KOJI"
+  - "KOJI!"
+  - "KOJI?"
+
+training:
+  # Reduced starter run for CPU-only development. Increase after evaluation.
+  n_samples: 25000
+  n_samples_val: 5000
+
+voices:
+  primary:
+    base_url: https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US
+    models:
+      en_US-amy-medium: amy/medium
+      en_US-john-medium: john/medium
+  secondary:
+    base_url: https://huggingface.co/rhasspy/piper-voices/resolve/main
+    models:
+      en_GB-alan-medium: en/en_GB/alan/medium
+
+negative_phrases:
+  # Near-homophones and likely false triggers.
+  - "KOGI"
+  - "KOGI!"
+  - "GOJI"
+  - "COJI"
+  - "CODY"
+  - "KODI"
+  - "COZY"
+  - "KOH G"
+  - "OKAY G"
+  - "HEY G"
+  - "OH G"
+  - "KJ"
+  - "OG"
+  - "GO JEE"
+  - "CO JEE"
+  - "KO JI"
+  - "KO"
+  - "JI"
+  # Common words and appliance commands must never wake the device alone.
+  - "OPEN THE AIR CONDITIONER"
+  - "TURN ON THE AC"
+  - "TURN OFF THE AC"
+  - "SET THE TEMPERATURE"
+  - "TURN ON THE PLASMA"
+  - "TURN OFF THE PLASMA"
+  - "HELLO"
+  - "GOOD MORNING"
+  - "THANK YOU"
+  - "PLEASE"
+  - "COMPUTER"
+  - "JARVIS"
+  - "ALEXA"
+  - "SIRI"
+
+microwakeword:
+  architecture: mixednet
+  pointwise_filters: "64,64,64,64"
+  repeat_in_block: "1,1,1,1"
+  mixconv_kernel_sizes: "[5], [7,11], [9,15], [23]"
+  first_conv_filters: 32
+  first_conv_kernel_size: 5
+  stride: 3
+  spectrogram_length: 204
+  training_steps: 10000
+  batch_size: 128
+  learning_rate: 0.001
+  positive_class_weight: 1.5
+  negative_class_weight: 1
+  time_mask_max_size: 5
+  time_mask_count: 2
+  freq_mask_max_size: 5
+  freq_mask_count: 2
+  probability_cutoff: 0.9
+  sliding_window_size: 10
