@@ -37,7 +37,7 @@ Important compatibility distinction:
 Training service: https://microwakeword.com/
 
 ### Self-hosted training configuration added to this repository
-A Google Colab notebook is also included: [`tools/koji-training/KOJI_Wake_Word_Training.ipynb`](../blob/feature/koji-wake-word-integration/tools/koji-training/KOJI_Wake_Word_Training.ipynb). It clones the trainer, persists intermediate training data in Drive, installs the environment, generates speech clips, pauses for a pronunciation review, and then runs feature extraction, training, export, and evaluation. A free Colab GPU is not guaranteed, and the TTS/data phases can still be lengthy. The notebook requires the user to start the Colab session and authorize Google Drive; it cannot be launched through GitHub on the user's behalf.
+A Google Colab notebook is also included: [`tools/koji-training/KOJI_Wake_Word_Training.ipynb`](../blob/feature/koji-wake-word-integration/tools/koji-training/KOJI_Wake_Word_Training.ipynb). It clones the trainer, persists intermediate training data in Drive, installs the environment, generates speech clips, pauses for a pronunciation review, then runs feature extraction, training, and export. The notebook checkpoints the exported TFLite model and v2 manifest to Drive before evaluation, so a failed test phase does not discard the model. A free Colab GPU is not guaranteed, and the TTS/data phases can still be lengthy. The notebook requires the user to start the Colab session and authorize Google Drive; it cannot be launched through GitHub on the user's behalf.
 
 
 A second route is now prepared so the project is not dependent on a hosted training account:
